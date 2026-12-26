@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "X 原帖溯源 · Reply Root Finder for X",
+  "short_name": "原帖溯源",
+  "version": "1.0.0",
+  "description": "在 X（Twitter）的回复旁标出它所属的原帖：一键跳到根帖、复制原帖链接，再也不怕评论区回复看不到上下文。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "X 原帖溯源",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://api.fxtwitter.com/*",
+    "https://api.vxtwitter.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,133 @@
+/* X 原帖溯源 · 注入到 x.com 的回复溯源标签样式
+   所有类名以 zr- 前缀，避免与 X 自身样式冲突；颜色同时适配浅色 / 深色 / Dim 主题 */
+
+.zr-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 4px;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  overflow: hidden;
+}
+
+.zr-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  background: rgba(29, 155, 240, 0.1);
+  border: 1px solid rgba(29, 155, 240, 0.32);
+  color: rgb(29, 155, 240) !important;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.zr-chip-main:hover {
+  background: rgba(29, 155, 240, 0.2);
+  border-color: rgba(29, 155, 240, 0.6);
+  text-decoration: none !important;
+}
+
+.zr-chip-icon {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.zr-chip-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.zr-chip-author {
+  flex: none;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.zr-chip-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  opacity: 0.92;
+}
+
+.zr-chip-arrow {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.zr-chip-copy {
+  flex: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px solid rgba(29, 155, 240, 0.3);
+  color: rgb(29, 155, 240);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.zr-chip-copy:hover {
+  background: rgba(29, 155, 240, 0.12);
+}
+
+.zr-chip-copy--ok {
+  color: rgb(0, 186, 124);
+  border-color: rgba(0, 186, 124, 0.5);
+}
+
+/* 解析失败 / 推文不可见时的弱提示，可点击重试 */
+.zr-chip--error .zr-chip-retry {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px dashed rgba(128, 128, 128, 0.45);
+  color: inherit;
+  opacity: 0.62;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.zr-chip--error .zr-chip-retry:hover {
+  opacity: 0.95;
+  border-style: solid;
+}
+
+/* 深色 / Dim 主题下提高一点对比度 */
+@media (prefers-color-scheme: dark) {
+  .zr-chip-main {
+    background: rgba(29, 155, 240, 0.14);
+  }
+  .zr-chip-text {
+    color: rgb(139, 205, 253) !important;
+  }
+}

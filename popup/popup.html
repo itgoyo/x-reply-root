@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>X 原帖溯源</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <img src="../icons/icon48.png" alt="" class="logo" width="38" height="38" />
+      <div class="hero-text">
+        <h1>X 原帖溯源</h1>
+        <p>在回复旁标出它所属的原帖</p>
+      </div>
+    </header>
+
+    <main>
+      <section class="card row">
+        <div class="row-text">
+          <div class="row-title">启用插件</div>
+          <div class="row-desc">在推文流中给回复标出原帖</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="enabled" aria-label="启用插件" />
+          <span class="slider"></span>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="row-title">标签指向</div>
+        <div class="seg" role="radiogroup" aria-label="标签指向">
+          <label class="seg-item">
+            <input type="radio" name="target" value="root" />
+            <span class="seg-body">
+              <span class="seg-title">根帖</span>
+              <span class="seg-desc">一路向上回溯到的原帖</span>
+            </span>
+          </label>
+          <label class="seg-item">
+            <input type="radio" name="target" value="parent" />
+            <span class="seg-body">
+              <span class="seg-title">直接父帖</span>
+              <span class="seg-desc">它直接回复的那一条</span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card row">
+        <div class="row-text">
+          <div class="row-title">解析缓存</div>
+          <div class="row-desc" id="cache-stat">统计中…</div>
+        </div>
+        <button id="clear-cache" class="btn" type="button">清空</button>
+      </section>
+    </main>
+
+    <footer>
+      <a id="repo-link" href="https://github.com/itgoyo/x-reply-root" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <span class="dot">·</span>
+      <span>by @itgoyo</span>
+      <span class="ver" id="version"></span>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

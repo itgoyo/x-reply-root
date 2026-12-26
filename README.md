@@ -1,0 +1,247 @@
+# X 原帖溯源 · x-reply-root
+
+> 在 X（Twitter）刷到别人的回复时，直接在回复下方标出它所属的**原帖**：原帖作者 + 正文摘要 + 一键跳转 / 复制链接。再也不用对着评论区里一句没头没尾的回复猜上下文。
+
+[![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=flat-square)](https://developer.chrome.com/docs/extensions/develop/migrate)
+[![Version](https://img.shields.io/badge/version-1.0.0-1d9bf0?style=flat-square)](#)
+[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![No build](https://img.shields.io/badge/build-none%20needed-brightgreen?style=flat-square)](#)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-blueviolet?style=flat-square)](#贡献)
+
+---
+
+## 它解决什么问题
+
+你在 X 上经常看到这种情况：
+
+- 某条回复只有一句 `@xxx 是时候打开黄果了`，点进去也不知道在回谁；
+- 评论区里大家都在接梗，但原帖早就被刷走了；
+- 想在群聊里转发「原帖」，却只能截一张不完整的图。
+
+装上这个插件后，**每条带回复关系的推文**会在操作栏（回复 / 转发 / 点赞那一排）上方多出一枚小标签：
+
+> ↩ **原帖** `@hezihao2027` 打开𝕏：中国要完蛋了 打开抖音：美国要完蛋了… ↗ ｜ 复制
+
+- 点标签 → 新标签页打开根帖
+- 点「复制」→ 复制根帖链接
+- 鼠标悬停标签 → 显示完整回复链（`@我 → @中间人 → 根帖 @原作者`）
+- 原帖（根帖）本身不显示任何标签，不打扰阅读
+
+![效果演示](docs/demo.png)
+
+> 上图由端到端测试夹具 `tests/fixture.html` 渲染（DOM 结构与真实 x.com 一致，数据是真实存在的公开推文），仅用于展示标签样式与插入位置。
+
+---
+
+## 功能特性
+
+- **逐级回溯到根帖**：沿 `回复 → 父帖 → 父帖的父帖 …` 一路向上，最多 8 层，直接告诉你「这条回复最终属于哪个原帖」。
+- **两种视角可切**：弹窗里可选「根帖」或「直接父帖」，标签文字与跳转目标随之变化。
+- **一键复制链接**：不用点开原帖就能把链接甩进群里。
+- **不打扰**：根帖、普通推文不显示任何 UI；解析失败才出现一条弱提示，点击可重试。
+- **轻量**：纯原生 JS，无构建、无框架、无第三方依赖、无埋点统计。
+- **省请求**：只解析进入视口附近的推文；解析结果本地缓存 12 小时；同一条推文的并发请求自动合并。
+- **零侵入 X**：不调用 X 私有 API、不读取你的登录 Cookie、不修改 X 自己的任何数据。
+
+---
+
+## 安装（开发者模式加载）
+
+扩展目前没有上架 Chrome 应用商店，手动加载即可，1 分钟搞定：
+
+1. 下载或克隆本仓库：
+   ```bash
+   git clone https://github.com/itgoyo/x-reply-root.git
+   ```
+2. 打开 Chrome（或 Edge 等 Chromium 内核浏览器），地址栏输入 `chrome://extensions/`
+3. 打开右上角的 **开发者模式**
+4. 点击 **加载已解压的扩展程序**，选择仓库根目录（即包含 `manifest.json` 的这一层）
+5. 打开或刷新 https://x.com ，滑到任意回复推文上即可看到「原帖」标签
+
+> 已经打开的 x.com 标签页需要刷新一次才会注入。浏览器要求：支持 Manifest V3 的 Chromium 内核（Chrome / Edge / Brave / Arc 等），建议 Chrome 110+。
+
+---
+
+## 使用说明
+
+点击工具栏上的插件图标，打开设置弹窗：
+
+![设置弹窗](docs/popup.png)
+
+| 设置项 | 说明 |
+|---|---|
+| 启用插件 | 总开关。关闭后立刻移除所有标签、停止解析请求 |
+| 标签指向 · 根帖 | 默认。标签显示「原帖」，指向整条回复链最上面的根帖 |
+| 标签指向 · 直接父帖 | 标签显示「回复给」，指向它直接回复的那一条 |
+| 解析缓存 | 显示本地已缓存多少条解析结果，可一键清空 |
+
+**标签上的元素：**
+
+| 元素 | 含义 |
+|---|---|
+| `↩ 原帖 @作者` | 原帖作者（空值时显示 `@unknown`） |
+| 摘要文字 | 原帖正文前 60 字，换行与开头的 `@xxx` 提及会被去掉 |
+| `↗` / 整块标签 | 点击在新标签页打开原帖（`https://x.com/作者/status/ID`） |
+| `复制` | 复制原帖链接，成功后变成绿色「已复制」 |
+| 悬停提示 | 完整回复链，例如 `回复链：@itgoyo → 根帖 @hezihao2027`；中间有帖取不到时会注明 |
+
+---
+
+## 工作原理
+
+```
+┌─────────────────────────── x.com 页面 ───────────────────────────┐
+│ content.js                                                      │
+│  1. MutationObserver + 滚动/定时兜底，扫描 article[data-testid="tweet"]   │
+│  2. 从「带 <time> 的 /user/status/ID 永久链接」提取本条推文的 status id   │
+│  3. 只对进入视口 ±400px 的推文 → chrome.runtime.sendMessage 请求解析    │
+│  4. 拿到祖先链后在操作栏（div[role="group"]）上方插入 .zr-chip 标签      │
+└──────────────────────────────┬──────────────────────────────────┘
+                               │ { type: "ZR_RESOLVE", id }
+┌──────────────────────────────▼──────────────────────────────────┐
+│ background.js（Service Worker）                                  │
+│  1. 查 chrome.storage.local 缓存（12 小时有效，并发请求去重）           │
+│  2. 未命中：GET api.fxtwitter.com/status/{id}                    │
+│             └─ 失败时降级 GET api.vxtwitter.com/status/{id}      │
+│     拿到 author / text / replying_to_status（父帖 id）            │
+│  3. 沿父帖 id 继续向上，最多 8 层，直到 replying_to_status 为空        │
+│  4. 返回 { self, ancestors: [直接父帖, …, 根帖], complete }        │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+几个实现细节：
+
+- **根帖判定**：`ancestors` 为空数组 → 这条推文本身就是根帖 → 不显示标签。
+- **状态机**：每个 `<article>` 上记 `data-zr-for`（绑定的推文 id）与 `data-zr-state`（`''` / `loading` / `done` / `root` / `error`）。X 的虚拟列表会复用 `<article>`，一旦发现 id 变了就整体重置。
+- **注入安全**：所有推文内容都用 `textContent` 写入 DOM，不拼 `innerHTML`，不存在 XSS 面。
+- **插入位置**：`chip` 插在 `div[role="group"]`（操作栏）的父节点里、紧挨操作栏前面；找不到时退回 `article.appendChild`。
+- **错误处理**：推文 404 → `推文不可见（可能已删除或受保护）`；网络失败 → `未能获取原帖 · 点击重试`；都只显示一条灰色的弱提示。
+
+---
+
+## 权限与隐私
+
+**manifest 申请的权限：**
+
+| 权限 | 用途 |
+|---|---|
+| `storage` | 保存设置（`chrome.storage.sync`）与解析缓存（`chrome.storage.local`） |
+| `host_permissions`: `https://api.fxtwitter.com/*`、`https://api.vxtwitter.com/*` | 后台 Service Worker 查询推文的回复关系 |
+| `content_scripts`: `https://x.com/*`、`https://twitter.com/*` | 在 X 页面里显示标签 |
+
+**没有申请** `tabs`、`cookies`、`webRequest`、`history`、`activeTab` 等任何额外权限，也不会向任何服务器上传数据。
+
+**你需要知道的一点：**
+
+解析推文关系依赖两个开源的公共推文解析服务 —— [fxtwitter](https://github.com/FxEmbed/FxEmbed) 与 [vxtwitter](https://github.com/dangeredwolf/vxTwitter)。插件只会把**公开推文的数字 ID**（例如 `2136356845447225527`）发给它们换回 JSON；**不会**发送你的账号、Cookie、时间线、IP 以外的任何信息。解析结果缓存在本机 `chrome.storage.local`，可在弹窗里一键清空；关闭插件后不再发出任何请求。
+
+如果你完全不想用第三方接口，可以把 `background.js` 里的 `fetchTweetRaw()` 换成自建解析服务，或改走官方 API。
+
+---
+
+## 已知限制
+
+- **依赖第三方解析接口**：fxtwitter / vxtwitter 都是公益性质的社区服务，偶发限流或超时会显示「未能获取原帖 · 点击重试」；12 小时缓存能缓解大部分重复请求。
+- **有些回复查不到原帖**：原帖被删除、作者设为受保护、账号被封、超长回复链超过 8 层，都会退化为「可见部分」或提示不可见。
+- **X 改版风险**：插件依赖 X 的 DOM 约定（`article[data-testid="tweet"]`、`[data-testid="reply"]`、`div[role="group"]`、永久链接里的 `<time>`）。X 前端大改时可能失效，欢迎提 Issue 贴页面结构。
+- **只标注时间线里的推文**：引用推文内嵌的卡片、私信、部分通知页里的内容不解析。
+- **不提供「谁回复了我」的聚合**：这是浏览器端标注工具，不读取通知、不跟踪账号，只负责把眼前这条回复的原帖找出来。
+- **仅 Chromium**：Firefox / Safari 未适配（Firefox 的 MV3 与 `storage.sync` 行为不同，欢迎 PR）。
+
+---
+
+## 开发与测试
+
+### 目录结构
+
+```
+x-reply-root/
+├── manifest.json            # Manifest V3 配置
+├── background.js            # Service Worker：解析回复链 + 缓存
+├── content.js               # 内容脚本：扫描推文、注入/更新标签
+├── content.css              # 标签样式（适配浅色 / 深色 / Dim 主题）
+├── popup/
+│   ├── popup.html           # 设置弹窗
+│   ├── popup.css
+│   └── popup.js
+├── icons/
+│   ├── icon.svg             # 图标源文件（512×512 矢量）
+│   └── icon16/32/48/128.png
+├── tests/
+│   ├── background.test.mjs  # 13 个单元测试（Node 内置 test runner，零依赖）
+│   ├── fixture.html         # 模拟 x.com DOM 的测试页面
+│   └── e2e.mjs              # 端到端：真实 Chrome + 真实扩展 + 真实接口
+├── docs/
+│   ├── demo.png             # 效果截图（由 e2e 生成）
+│   └── popup.png            # 弹窗截图
+├── LICENSE
+└── README.md
+```
+
+### 单元测试
+
+需要 Node.js 18+，零依赖：
+
+```bash
+node --test tests/background.test.mjs
+```
+
+覆盖 13 个用例：字段规范化、超长文本截断、单层/多层回溯、根帖、主备数据源切换（fxtwitter → vxtwitter）、推文不存在、网络失败、父帖缺失的断链、成环保护、缓存命中、非法 id、缓存统计与清空。
+
+### 端到端测试
+
+会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 15 项断言（标签出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定等）。测试会真实请求 fxtwitter 接口。
+
+> **注意**：Chrome 137 起，官方正式版已禁用 `--load-extension` 命令行参数，请用 **Chrome for Testing** 或 Chromium 运行端到端测试：
+
+```bash
+# 1) 下载 Chrome for Testing（约 150 MB，只需一次）
+npx @puppeteer/browsers install chrome@stable --path /tmp/zr-cft
+
+# 2) 指定可执行文件并运行
+export CHROME_BIN="$(find /tmp/zr-cft -name 'Google Chrome for Testing' -o -name 'chrome' | head -1)"
+node tests/e2e.mjs
+
+# 可选：顺便生成 docs/demo.png 截图
+node tests/e2e.mjs --shot docs/demo.png
+```
+
+### 手动调试
+
+- 打开 `chrome://extensions/` → 找到「X 原帖溯源」→ 点 **Service Worker** 链接查看后台日志与网络请求；
+- 在 x.com 页面按 F12 → Console 里执行 `document.querySelectorAll('.zr-chip').length` 可看到当前页注入的标签数；
+- 想验证某个推文的解析结果，直接访问 `https://api.fxtwitter.com/status/<推文ID>` 即可。
+
+---
+
+## Roadmap
+
+- [ ] 通知页（Notifications）里的回复也标注原帖
+- [ ] 接口失败时尝试从 X 页面内嵌数据 / GraphQL 兜底
+- [ ] 英文界面（i18n）
+- [ ] 历史回复链的折叠展示（点击标签展开整条链）
+- [ ] 上架 Chrome Web Store（需要开发者账号与审核）
+
+欢迎在 Issue 里提需求，或者直接 PR。
+
+---
+
+## 贡献
+
+1. Fork 本仓库，从 `main` 切出分支
+2. 改动后请保持：`node --test tests/background.test.mjs` 全绿；涉及内容脚本/样式的改动请补/跑 `tests/e2e.mjs`
+3. 提交 PR 描述清楚「改了什么 / 为什么 / 怎么验证的」
+
+细节见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## 免责声明
+
+本项目是独立的浏览器辅助工具，**与 X Corp. 没有任何关联**，也未获其认可或授权。X、Twitter 是其各自权利人的商标。插件只读取公开可见的页面 DOM 与公开推文数据，不破解、不抓取受限内容。请合理使用，遵守 X 的服务条款与所在地法律法规。
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 [itgoyo](https://github.com/itgoyo)
