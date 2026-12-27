@@ -6,8 +6,10 @@
  *       如果它是回复 → 在操作栏上方插入一枚 chip：原帖作者 + 正文摘要 + 跳转/复制链接
  *       如果它本身就是原帖 → 什么都不做
  *   - 通知页（article[data-testid="notification"]，行内无嵌套推文卡片）：
- *       通知正文里引用的那条推文如果是回复 → 直接在通知下方展开「原帖卡片」
+ *       通知对应的那条推文如果是回复 → 直接在通知下方展开「原帖卡片」
  *       （显示名 + @作者 + 原帖正文全文），不用点进通知详情就能看到上下文
+ *       注意：真实 x.com 的通知行里没有 /status/ 链接，推文 id 要请 MAIN world 的
+ *       fiber.js 从 React fiber 的 props 里取（见 fiber.js 顶部说明）
  *
  * 设计要点：
  *   - X 是 SPA + 虚拟列表，<article> 会被复用：用 dataset.zrFor / dataset.zrKind 记录当前绑定，
@@ -26,6 +28,22 @@
   let settings = { ...DEFAULT_SETTINGS };
   /** article 元素 -> background 返回的 { ok, complete, self, ancestors } */
   const chains = new WeakMap();
+
+  /* 通知行 → fiber.js（MAIN world）的请求/响应配对 */
+  let fiberReqSeq = 0;
+  let fiberUidSeq = 0;
+  const fiberPending = new Map();
+
+  window.addEventListener('message', (ev) => {
+    if (ev.source !== window) return;
+    const msg = ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.source !== 'zr-page' || msg.type !== 'ZR_FIBER_RES') return;
+    const resolve = fiberPending.get(msg.reqId);
+    if (!resolve) return;
+    fiberPending.delete(msg.reqId);
+    resolve(msg);
+  });
 
   /* ------------------------------------------------------------------ */
   /* 设置                                                                */
@@ -150,6 +168,63 @@
       if (!first) first = info;
     }
     return first;
+  }
+
+  /** 通知行可见文字（排除插件自己插入的卡片/标签） */
+  function visibleTextOf(article) {
+    let out = '';
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.parentElement && node.parentElement.closest('.zr-chip')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode()) && out.length < 400) {
+      out += ' ' + node.nodeValue;
+    }
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  /** 通知行的内容签名：忽略数字（相对时间「27分钟」会变），用来发现虚拟列表复用了同一行 */
+  function notificationSig(article) {
+    return visibleTextOf(article).replace(/\d+/g, '#').slice(0, 140);
+  }
+
+  /**
+   * 通知行没有 /status/ 链接时，请 MAIN world 的 fiber.js 从 React fiber 里取被通知的推文 id。
+   * 返回 { statusId, parentId, score, ... } 或 null（超时 / 解析不到）。
+   */
+  function askFiberStatus(article) {
+    return new Promise((resolve) => {
+      if (!article.dataset.zrUid) article.dataset.zrUid = 'u' + (++fiberUidSeq);
+      const reqId = 'q' + (++fiberReqSeq);
+      const timer = setTimeout(() => {
+        fiberPending.delete(reqId);
+        resolve(null);
+      }, 1500);
+      fiberPending.set(reqId, (data) => {
+        clearTimeout(timer);
+        resolve(data && data.statusId ? data : null);
+      });
+      try {
+        window.postMessage(
+          {
+            source: 'zr-content',
+            type: 'ZR_FIBER_REQ',
+            reqId,
+            uid: article.dataset.zrUid,
+          },
+          '*'
+        );
+      } catch (err) {
+        clearTimeout(timer);
+        fiberPending.delete(reqId);
+        resolve(null);
+      }
+    });
   }
 
   function isNearViewport(el) {
@@ -482,14 +557,49 @@
         if (article.dataset.zrKind === 'notification') clearArticle(article);
         continue;
       }
-      const info = extractNotificationStatus(article);
-      if (!info) continue;
-      if (article.dataset.zrFor !== info.id || article.dataset.zrKind !== 'notification') {
-        resetArticle(article, info.id, 'notification');
+
+      // X 复用通知行：可见内容变了就整个清空重来（数字忽略，相对时间变化不算）
+      const sig = notificationSig(article);
+      if (article.dataset.zrSig !== sig) {
+        clearArticle(article);
+        delete article.dataset.zrSig;
+        delete article.dataset.zrUid;
+        delete article.dataset.zrFiber;
+        delete article.dataset.zrFiberTries;
+        article.dataset.zrSig = sig;
       }
-      if (!settings.enabled) continue;
-      const state = article.dataset.zrState || '';
-      if (state === '' && isNearViewport(article)) resolveArticle(article, info.id, 'notification');
+
+      // 少数场景下通知里会有直接的 /status/ 链接：优先用它
+      const info = extractNotificationStatus(article);
+      if (info) {
+        if (article.dataset.zrFor !== info.id || article.dataset.zrKind !== 'notification') {
+          resetArticle(article, info.id, 'notification');
+        }
+        if (!settings.enabled) continue;
+        const state = article.dataset.zrState || '';
+        if (state === '' && isNearViewport(article)) resolveArticle(article, info.id, 'notification');
+        continue;
+      }
+
+      // 真实 X 通知行没有 /status/ 链接：向 MAIN world 的 fiber.js 要推文 id
+      if (article.dataset.zrFor) continue; // 已经解析出卡片/状态
+      if (!settings.enabled || !isNearViewport(article)) continue;
+      if (article.dataset.zrFiber === 'loading') continue;
+      const tries = Number(article.dataset.zrFiberTries || 0);
+      if (tries >= 3) continue; // 关注/系统通知本来就没有推文，最多试 3 次（间隔为扫描周期）
+      article.dataset.zrFiber = 'loading';
+      article.dataset.zrFiberTries = String(tries + 1);
+      askFiberStatus(article).then((res) => {
+        if (!article.isConnected) return;
+        if (article.dataset.zrSig !== sig) return; // 等待期间这一行已被复用
+        article.dataset.zrFiber = res ? 'ok' : 'fail';
+        if (!res || !res.statusId) return;
+        if (article.querySelector(TWEET_SEL)) return;
+        resetArticle(article, res.statusId, 'notification');
+        if (settings.enabled && isNearViewport(article)) {
+          resolveArticle(article, res.statusId, 'notification');
+        }
+      });
     }
   }
 

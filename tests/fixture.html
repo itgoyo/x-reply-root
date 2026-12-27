@@ -35,6 +35,7 @@
       [data-testid="notification"] { border-bottom: 1px solid #2f3336; padding: 12px 16px; cursor: pointer; }
       .notif { font-size: 14px; line-height: 1.45; color: #71767b; }
       .notif a { color: #e7e9ea; text-decoration: none; }
+      .notif .snippet { color: #e7e9ea; }
       .time { margin-top: 8px; font-size: 13px; color: #71767b; }
       .time a { color: inherit; text-decoration: none; }
     </style>
@@ -111,26 +112,30 @@
 
       <div class="topbar">通知</div>
 
-      <!-- 通知 1：「喜欢了你的回复」——回复文本里带 /status/ 链接，行内无嵌套推文。
-           应展开原帖卡片：指向根帖 @hezihao2027，并展示原帖正文。 -->
+      <!-- 真实 x.com 通知行里没有 /status/ 链接，只能靠 React fiber 里的推文实体拿 id。
+           下面通知 1、2 的 DOM 里都故意不放任何 status 链接，由底部脚本模拟挂在后代元素上的 fiber。 -->
+
+      <!-- 通知 1：「喜欢了你的回复」——fiber props（twitter 内部实体结构）里带着这条回复
+           （id 2136356845447225527，is reply to 根帖）。应展开原帖卡片：指向根帖 @hezihao2027。 -->
       <article data-testid="notification" role="article" tabindex="0">
         <div class="row">
           <div class="avatar b">雾</div>
           <div class="content">
             <div class="notif">雾枝 和另外 62 人喜欢了你的回复 · 12分钟
-              <a href="/itgoyo/status/2136356845447225527">是时候打开黄果了</a>
+              <span class="snippet">是时候打开黄果了</span>
             </div>
           </div>
         </div>
       </article>
 
-      <!-- 通知 2：「喜欢了你的帖子」——被喜欢的是根帖自己，不应出现原帖卡片 -->
+      <!-- 通知 2：「喜欢了你的帖子」——fiber 里是 GraphQL rest_id + legacy 结构，推文本身就是根帖，
+           不应出现原帖卡片 -->
       <article data-testid="notification" role="article" tabindex="0">
         <div class="row">
           <div class="avatar a">雾</div>
           <div class="content">
             <div class="notif">雾枝 喜欢了你的帖子 · 20分钟
-              <a href="/hezihao2027/status/2136080451681050917">打开𝕏：中国要完蛋了…</a>
+              <span class="snippet">打开𝕏：中国要完蛋了…</span>
             </div>
           </div>
         </div>
@@ -153,6 +158,60 @@
           </div>
         </div>
       </article>
+
+      <!-- 通知 4：「关注了你」——既没有 status 链接，fiber 里也没有推文实体：不应出现任何卡片/报错 -->
+      <article data-testid="notification" role="article" tabindex="0">
+        <div class="row">
+          <div class="avatar b">关</div>
+          <div class="content">
+            <div class="notif"><a href="/someone">某人</a> 关注了你 · 1小时</div>
+          </div>
+        </div>
+      </article>
     </div>
+
+    <script>
+      /* 模拟真实 x.com 的 React fiber：通知行自身没有 __reactFiber$，但内部元素挂着，
+         沿 fiber.return 向上能在 memoizedProps 里翻到通知所引用的推文实体。 */
+      (function () {
+        function attach(el, props) {
+          var parent = { type: 'div', tag: 5, memoizedProps: { children: null }, return: null };
+          var comp = { type: 'Notification', tag: 1, memoizedProps: props, return: parent };
+          var leaf = { type: 'span', tag: 5, memoizedProps: { children: 'snippet' }, return: comp };
+          Object.defineProperty(el, '__reactFiber$fixture', { value: leaf, configurable: true });
+        }
+        var rows = document.querySelectorAll('article[data-testid="notification"]');
+        // 通知 1：twitter 内部实体（id_str / full_text / in_reply_to_status_id_str）
+        attach(rows[0].querySelector('.snippet'), {
+          notification: {
+            id: 'notif-1',
+            message: '是时候打开黄果了',
+            tweet: {
+              id_str: '2136356845447225527',
+              full_text: '@hezihao2027 是时候打开黄果了',
+              in_reply_to_status_id_str: '2136080451681050917',
+              favorite_count: 68,
+              user: { id_str: '10001', screen_name: 'itgoyo', name: '小田切让' }
+            }
+          }
+        });
+        // 通知 2：GraphQL 风（rest_id + legacy），且是根帖
+        attach(rows[1].querySelector('.snippet'), {
+          notification: {
+            id: 'notif-2',
+            tweet_results: {
+              result: {
+                rest_id: '2136080451681050917',
+                legacy: {
+                  id_str: '2136080451681050917',
+                  full_text: '打开𝕏：中国要完蛋了 打开抖音：美国要完蛋了 打开余额：原来是我他妈要完蛋了',
+                  in_reply_to_status_id_str: null
+                }
+              }
+            }
+          }
+        });
+      })();
+    </script>
   </body>
 </html>

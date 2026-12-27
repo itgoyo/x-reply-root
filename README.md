@@ -3,7 +3,7 @@
 > 在 X（Twitter）刷到别人的回复时，直接在回复下方标出它所属的**原帖**：原帖作者 + 正文摘要 + 一键跳转 / 复制链接；通知页里「喜欢了你的回复」也能直接展开原帖正文，不用点进去看。再也不用对着评论区里一句没头没尾的回复猜上下文。
 
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=flat-square)](https://developer.chrome.com/docs/extensions/develop/migrate)
-[![Version](https://img.shields.io/badge/version-1.1.0-1d9bf0?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.2.0-1d9bf0?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![No build](https://img.shields.io/badge/build-none%20needed-brightgreen?style=flat-square)](#)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-blueviolet?style=flat-square)](#贡献)
@@ -94,7 +94,9 @@
 
 ### 通知页（`x.com/notifications`）
 
-打开通知页后，对于**行内没有内嵌推文卡片**的通知（例如「喜欢了你的回复」「回复了你」），插件会从通知里的 `/status/` 链接取出被通知的推文，向上回溯后直接把原帖展开成一张卡片，插在该条通知下方：
+打开通知页后，对于**行内没有内嵌推文卡片**的通知（例如「喜欢了你的回复」「回复了你」），插件会取出被通知的那条推文，向上回溯后直接把原帖展开成一张卡片，插在该条通知下方。
+
+> 真实 x.com 的通知行 DOM 里**没有** `/status/` 链接（整行跳转是 React 的点击事件），所以推文 id 是借一个注入主世界（`world: "MAIN"`）的 `fiber.js` 从 React fiber 的组件 props 里读出来的：沿元素祖先 fiber 上溯，在 `memoizedProps` / hooks 里找推文实体（同时支持 twitter 内部实体 `id_str/full_text` 与 GraphQL `rest_id/legacy`），再用通知行的可见文字和候选推文正文匹配，挑出被通知的那条。解析不到就安静地不显示，不影响通知本身。
 
 | 情况 | 表现 |
 |---|---|
@@ -111,16 +113,24 @@
 
 ```
 ┌─────────────────────────── x.com 页面 ───────────────────────────┐
-│ content.js                                                      │
+│ content.js（隔离世界）                                            │
 │  1. MutationObserver + 滚动/定时兜底，扫描                            │
 │     article[data-testid="tweet"] 与 article[data-testid="notification"] │
 │  2. 推文：从「带 <time> 的 /user/status/ID 永久链接」提取 status id     │
-│     通知：取通知行内、不属于嵌套推文卡片的 /status/ 链接                │
+│     通知：行内有 /status/ 链接就用；真实 X 的通知没有链接 → 问 fiber.js │
 │  3. 只对进入视口 ±400px 的条目 → chrome.runtime.sendMessage 请求解析    │
 │  4. 推文：在操作栏（div[role="group"]）上方插入 .zr-chip 标签           │
 │     通知：在通知行末尾追加 .zr-card 原帖卡片                            │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │ { type: "ZR_RESOLVE", id }
+└──────────┬───────────────▲─────────────────────┬──────────────────┘
+           │ postMessage   │ postMessage         │ { type: "ZR_RESOLVE", id }
+           │ ZR_FIBER_REQ  │ ZR_FIBER_RES        │
+┌──────────▼───────────────┴─────────┐          │
+│ fiber.js（MAIN world，仅通知行需要时）│          │
+│  沿 __reactFiber$ 的 return 链向上   │          │
+│  (≤60 层)，在组件 props / hooks 里收 │          │
+│  集推文实体，用通知行可见文字匹配候选  │          │
+│  推文正文，返回被通知的推文 id          │          │
+└────────────────────────────────────┘          │
 ┌──────────────────────────────▼──────────────────────────────────┐
 │ background.js（Service Worker）                                  │
 │  1. 查 chrome.storage.local 缓存（12 小时有效，并发请求去重）           │
@@ -135,7 +145,8 @@
 几个实现细节：
 
 - **根帖判定**：`ancestors` 为空数组 → 这条推文本身就是根帖 → 不显示标签。
-- **状态机**：每个 `<article>` 上记 `data-zr-for`（绑定的推文 id）、`data-zr-kind`（`tweet` / `notification`）与 `data-zr-state`（`''` / `loading` / `done` / `root` / `error`）。X 的虚拟列表会复用 `<article>`，一旦发现 id 或类型变了就整体重置；带嵌套推文卡片的通知行由里面的推文接管，不重复处理。
+- **状态机**：每个 `<article>` 上记 `data-zr-for`（绑定的推文 id）、`data-zr-kind`（`tweet` / `notification`）与 `data-zr-state`（`''` / `loading` / `done` / `root` / `error`）。X 的虚拟列表会复用 `<article>`，一旦发现 id 或类型变了就整体重置；通知行额外记一个忽略数字的可见文字签名（`data-zr-sig`），文字变了就清空重来；带嵌套推文卡片的通知行由里面的推文接管，不重复处理。
+- **通知推文 id 的来源**：`content.js`（隔离世界）给通知行打 `data-zr-uid`，通过 `window.postMessage` 请主世界的 `fiber.js` 解析；`fiber.js` 沿 fiber 的 `return` 链最多上溯 60 层，对 `memoizedProps` 与函数组件 hooks 做有深度 / 节点数上限的遍历收集候选推文，按可见文字匹配打分后返回 id。拿不到 id 的关注 / 系统通知不显示任何东西（最多重试 3 次）。
 - **注入安全**：所有推文内容都用 `textContent` 写入 DOM，不拼 `innerHTML`，不存在 XSS 面。
 - **插入位置**：`chip` 插在 `div[role="group"]`（操作栏）的父节点里、紧挨操作栏前面；找不到时退回 `article.appendChild`。
 - **错误处理**：推文 404 → `推文不可见（可能已删除或受保护）`；网络失败 → `未能获取原帖 · 点击重试`；都只显示一条灰色的弱提示。
@@ -150,7 +161,7 @@
 |---|---|
 | `storage` | 保存设置（`chrome.storage.sync`）与解析缓存（`chrome.storage.local`） |
 | `host_permissions`: `https://api.fxtwitter.com/*`、`https://api.vxtwitter.com/*` | 后台 Service Worker 查询推文的回复关系 |
-| `content_scripts`: `https://x.com/*`、`https://twitter.com/*` | 在 X 页面里显示标签 |
+| `content_scripts`: `https://x.com/*`、`https://twitter.com/*` | `content.js` 在 X 页面里显示标签；`fiber.js`（`world: "MAIN"`）只在收到 `content.js` 的请求时读取通知行所在 React fiber 里的推文数据，返回一个推文 id |
 
 **没有申请** `tabs`、`cookies`、`webRequest`、`history`、`activeTab` 等任何额外权限，也不会向任何服务器上传数据。
 
@@ -166,8 +177,8 @@
 
 - **依赖第三方解析接口**：fxtwitter / vxtwitter 都是公益性质的社区服务，偶发限流或超时会显示「未能获取原帖 · 点击重试」；12 小时缓存能缓解大部分重复请求。
 - **有些回复查不到原帖**：原帖被删除、作者设为受保护、账号被封、超长回复链超过 8 层，都会退化为「可见部分」或提示不可见。
-- **X 改版风险**：插件依赖 X 的 DOM 约定（`article[data-testid="tweet"]`、`[data-testid="reply"]`、`div[role="group"]`、永久链接里的 `<time>`）。X 前端大改时可能失效，欢迎提 Issue 贴页面结构。
-- **通知页只处理部分通知**：只处理行内没有内嵌推文卡片、且能找到 `/status/` 链接的通知（「喜欢了你的回复」「回复了你」等）；带推文卡片的通知走推文标签逻辑；私信不解析。如果 X 改版让通知里不再输出推文链接，通知页可能先于时间线失效。
+- **X 改版风险**：插件依赖 X 的 DOM 约定（`article[data-testid="tweet"]`、`[data-testid="reply"]`、`div[role="group"]`、永久链接里的 `<time>`）以及通知行的 React fiber 内部结构（`article[data-testid="notification"]`、`__reactFiber$` 上的组件 props）。X 前端大改时可能失效，欢迎提 Issue 贴页面结构。
+- **通知页靠 React fiber 取推文 id**：真实通知行没有 `/status/` 链接，只能读 React 挂在 DOM 上的 fiber；这是 React 内部实现（不是公开 API），React 大版本升级或 X 改版后可能失效。若通知所引用的推文正文和通知行可见文字对不上（例如纯图片/视频推文、通知摘要被截得很短），可能挑错或挑不到推文；挑不到时安静地不显示卡片。带推文卡片的通知走推文标签逻辑，私信不解析。
 - **不提供「谁回复了我」的聚合**：这是浏览器端标注工具，只在你打开的页面/通知页里补充原帖上下文，不跟踪账号、不聚合通知、不主动推送。
 - **仅 Chromium**：Firefox / Safari 未适配（Firefox 的 MV3 与 `storage.sync` 行为不同，欢迎 PR）。
 
@@ -181,8 +192,9 @@
 x-reply-root/
 ├── manifest.json            # Manifest V3 配置
 ├── background.js            # Service Worker：解析回复链 + 缓存
-├── content.js               # 内容脚本：扫描推文、注入/更新标签
-├── content.css              # 标签样式（适配浅色 / 深色 / Dim 主题）
+├── content.js               # 内容脚本（隔离世界）：扫描推文/通知、注入/更新标签与卡片
+├── fiber.js                 # 主世界（MAIN world）解析器：从通知行的 React fiber 里取推文 id
+├── content.css              # 标签与通知卡片样式（适配浅色 / 深色 / Dim 主题）
 ├── popup/
 │   ├── popup.html           # 设置弹窗
 │   ├── popup.css
@@ -192,7 +204,8 @@ x-reply-root/
 │   └── icon16/32/48/128.png
 ├── tests/
 │   ├── background.test.mjs  # 13 个单元测试（Node 内置 test runner，零依赖）
-│   ├── fixture.html         # 模拟 x.com DOM 的测试页面（时间线 + 通知页）
+│   ├── fiber.test.mjs       # 12 个单元测试：推文实体规范化、props/hooks 收集、候选打分、fiber 上溯
+│   ├── fixture.html         # 模拟 x.com DOM 的测试页面（时间线 + 通知页 + 模拟 React fiber）
 │   └── e2e.mjs              # 端到端：真实 Chrome + 真实扩展 + 真实接口
 ├── docs/
 │   ├── demo.png             # 效果截图（由 e2e 生成）
@@ -206,14 +219,15 @@ x-reply-root/
 需要 Node.js 18+，零依赖：
 
 ```bash
-node --test tests/background.test.mjs
+node --test tests/background.test.mjs tests/fiber.test.mjs
 ```
 
-覆盖 13 个用例：字段规范化、超长文本截断、单层/多层回溯、根帖、主备数据源切换（fxtwitter → vxtwitter）、推文不存在、网络失败、父帖缺失的断链、成环保护、缓存命中、非法 id、缓存统计与清空。
+- `background.test.mjs`（13 个）：字段规范化、超长文本截断、单层/多层回溯、根帖、主备数据源切换（fxtwitter → vxtwitter）、推文不存在、网络失败、父帖缺失的断链、成环保护、缓存命中、非法 id、缓存统计与清空。
+- `fiber.test.mjs`（12 个）：twitter 内部实体与 GraphQL `rest_id/legacy` 结构化、排除用户对象、`memoizedProps` 深度收集（跳过 React 指针、处理循环引用）、按可见文字挑候选、hooks 链表里的推文数据、沿 `return` 链上溯与失败原因。
 
 ### 端到端测试
 
-会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 28 项断言（15 项时间线标签：出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定；13 项通知页：原帖卡片展开、正文全文、链接、内嵌推文卡片通知不重复注入等）。测试会真实请求 fxtwitter 接口。
+会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 30 项断言（15 项时间线标签：出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定；15 项通知页：无 `/status/` 链接时经主世界 fiber.js 解析出推文 id、原帖卡片展开、正文全文、链接、fiber 指向根帖/关注通知不注入卡片、内嵌推文卡片通知不重复注入等）。测试会真实请求 fxtwitter 接口。夹具里的通知行真实还原了无 status 链接 + React fiber 挂 props 的结构，并实际验证了 `world: "MAIN"` 脚本可以读到主世界 DOM 上的 `__reactFiber$`。
 
 > **注意**：Chrome 137 起，官方正式版已禁用 `--load-extension` 命令行参数，请用 **Chrome for Testing** 或 Chromium 运行端到端测试：
 

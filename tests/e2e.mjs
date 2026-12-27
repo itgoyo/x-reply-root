@@ -239,12 +239,12 @@ async function main() {
   const extDir = path.join(tmp, 'ext');
   const profileDir = path.join(tmp, 'profile');
   await fsp.mkdir(extDir, { recursive: true });
-  for (const item of ['manifest.json', 'background.js', 'content.js', 'content.css', 'popup', 'icons']) {
+  for (const item of ['manifest.json', 'background.js', 'content.js', 'fiber.js', 'content.css', 'popup', 'icons']) {
     await fsp.cp(path.join(ROOT, item), path.join(extDir, item), { recursive: true });
   }
   const manifestPath = path.join(extDir, 'manifest.json');
   const manifest = JSON.parse(await fsp.readFile(manifestPath, 'utf8'));
-  manifest.content_scripts[0].matches.push(`${pageUrl}*`);
+  for (const cs of manifest.content_scripts) cs.matches.push(`${pageUrl}*`);
   await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
 
   const debugPort = await freePort();
@@ -288,7 +288,7 @@ async function main() {
     while (Date.now() < deadline) {
       const raw = await cdp.evaluate(SNAPSHOT_EXPR);
       snapshot = raw ? JSON.parse(raw) : { chips: [], articles: [] };
-      if (snapshot.chips.length > 0) break;
+      if ((snapshot.chips || []).some((c) => c.isCard)) break; // 等通知页的原帖卡片（fiber 异步查询）也出来
       // 兜底：若跑了几秒页面仍完全没被 content script 碰过（zrState 全为空），再刷新一次
       const untouched = (snapshot.articles || []).every((a) => !a.zrState);
       if (untouched && !reloadedOnce && Date.now() > deadline - 24000) {
@@ -343,12 +343,11 @@ async function main() {
     const n2 = notifications[1] || {};
     const n3 = notifications[2] || {};
     check(
-      '夹具页共 3 条通知，通知里的 status 链接提取正确',
-      notifications.length === 3 &&
-        n1.linkStatus === 'itgoyo/' + REPLY_ID &&
-        n2.linkStatus === 'hezihao2027/' + ROOT_ID &&
-        n3.linkStatus === null
+      '夹具页共 4 条通知，且通知行里都没有 /status/ 链接（与真实 X 一致）',
+      notifications.length === 4 &&
+        notifications.every((n) => n.linkStatus === null)
     );
+    check('通知 1 的推文 id 来自 React fiber（无 status 链接也能解析）', n1.zrKind === 'notification' && n1.zrFor === REPLY_ID);
     check('通知 1（喜欢了你的回复）按 notification 处理并解析完成', n1.zrKind === 'notification' && n1.zrFor === REPLY_ID && n1.zrState === 'done');
     check('通知 1 直接在行内展开 1 张原帖卡片', n1.chipCount === 1 && n1.cardFor === ROOT_ID && cards.length === 1);
     check('原帖卡片是 zr-card 且可见', card.isCard === true && card.visible === true && /\bzr-card\b/.test(card.cls));
@@ -364,8 +363,10 @@ async function main() {
     check('原帖卡片正文可点击跳原帖', card.textHref === `https://x.com/${ROOT_AUTHOR}/status/${ROOT_ID}`);
     check('原帖卡片标签为「原帖」且带复制按钮', card.label === '原帖' && card.hasCopy === true);
     check('原帖卡片 tooltip 含完整回复链', typeof card.title === 'string' && card.title.includes('@itgoyo') && card.title.includes('@' + ROOT_AUTHOR));
-    check('通知 2（喜欢了根帖）不显示原帖卡片（zrState=root）', n2.chipCount === 0 && n2.zrState === 'root' && n2.zrKind === 'notification');
+    const n4 = notifications[3] || {};
+    check('通知 2（fiber 指向根帖）不显示原帖卡片（zrState=root）', n2.chipCount === 0 && n2.zrState === 'root' && n2.zrKind === 'notification');
     check('通知 3（内嵌推文卡片）不重复注入原帖卡片', n3.hasNestedTweet === true && n3.chipCount === 0);
+    check('通知 4（关注通知，无 fiber 推文）不显示卡片也不报错', n4.chipCount === 0 && n4.zrFor === '' && n4.zrKind === '');
     check('嵌套在通知里的推文按推文逻辑处理（根帖，无 chip）', nestedTweet.hasChip === false && nestedTweet.zrState === 'root');
 
     console.log('\n端到端断言：');
