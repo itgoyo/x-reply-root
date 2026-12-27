@@ -131,3 +131,79 @@
     color: rgb(139, 205, 253) !important;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* 通知页：直接展开的原帖卡片（作者 + 正文全文，不用点进去看）           */
+/* ------------------------------------------------------------------ */
+
+.zr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 8px 10px 9px;
+  border-left: 3px solid rgba(29, 155, 240, 0.65);
+  border-radius: 12px;
+  background: rgba(29, 155, 240, 0.08);
+  color: inherit;
+  cursor: default;
+}
+
+.zr-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.zr-card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  color: rgb(29, 155, 240) !important;
+  text-decoration: none !important;
+  cursor: pointer;
+}
+
+.zr-card-link:hover {
+  text-decoration: underline !important;
+}
+
+.zr-card-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.zr-card-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.5;
+  color: inherit;
+  text-decoration: none !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.zr-card-text:hover {
+  color: rgb(29, 155, 240) !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  .zr-card {
+    background: rgba(29, 155, 240, 0.12);
+    border-left-color: rgba(29, 155, 240, 0.8);
+  }
+}

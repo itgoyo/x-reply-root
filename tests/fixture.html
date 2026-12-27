@@ -32,6 +32,9 @@
       .actions button { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; color: #71767b; font: inherit; padding: 4px 6px; cursor: pointer; }
       .actions button span.ico { display: inline-flex; width: 18px; height: 18px; align-items: center; justify-content: center; border-radius: 50%; }
       .actions .count { min-width: 12px; }
+      [data-testid="notification"] { border-bottom: 1px solid #2f3336; padding: 12px 16px; cursor: pointer; }
+      .notif { font-size: 14px; line-height: 1.45; color: #71767b; }
+      .notif a { color: #e7e9ea; text-decoration: none; }
       .time { margin-top: 8px; font-size: 13px; color: #71767b; }
       .time a { color: inherit; text-decoration: none; }
     </style>
@@ -102,6 +105,51 @@
             <div class="time">
               <a href="/hezihao2027/status/2136080451681050917"><time datetime="2026-12-24T12:44:00.000Z">2026年12月24日</time></a>
             </div>
+          </div>
+        </div>
+      </article>
+
+      <div class="topbar">通知</div>
+
+      <!-- 通知 1：「喜欢了你的回复」——回复文本里带 /status/ 链接，行内无嵌套推文。
+           应展开原帖卡片：指向根帖 @hezihao2027，并展示原帖正文。 -->
+      <article data-testid="notification" role="article" tabindex="0">
+        <div class="row">
+          <div class="avatar b">雾</div>
+          <div class="content">
+            <div class="notif">雾枝 和另外 62 人喜欢了你的回复 · 12分钟
+              <a href="/itgoyo/status/2136356845447225527">是时候打开黄果了</a>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 通知 2：「喜欢了你的帖子」——被喜欢的是根帖自己，不应出现原帖卡片 -->
+      <article data-testid="notification" role="article" tabindex="0">
+        <div class="row">
+          <div class="avatar a">雾</div>
+          <div class="content">
+            <div class="notif">雾枝 喜欢了你的帖子 · 20分钟
+              <a href="/hezihao2027/status/2136080451681050917">打开𝕏：中国要完蛋了…</a>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- 通知 3：「转发了你的帖子」——通知行内嵌推文卡片（嵌套 article），
+           通知本身应被跳过，卡片里的推文按推文逻辑处理（根帖，无 chip）。 -->
+      <article data-testid="notification" role="article" tabindex="0">
+        <div class="row">
+          <div class="avatar b">转</div>
+          <div class="content">
+            <div class="notif">zhaoyeqi0921 转发了你的帖子 · 10小时</div>
+            <article data-testid="tweet" role="article" tabindex="0">
+              <div class="userrow"><span class="name">小田切让</span><span class="handle">@itgoyo</span></div>
+              <div data-testid="tweetText" lang="zh">打开𝕏：中国要完蛋了</div>
+              <div class="time">
+                <a href="/hezihao2027/status/2136080451681050917"><time datetime="2026-12-24T12:44:00.000Z">2026年12月24日</time></a>
+              </div>
+            </article>
           </div>
         </div>
       </article>

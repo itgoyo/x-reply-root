@@ -1,13 +1,18 @@
 /**
  * X 原帖溯源 · content script
  *
- * 在 x.com 的每条推文里找到它的 status id，向 background 请求"这条推文的祖先链"：
- *   - 如果它是回复 → 在操作栏上方插入一枚 chip：原帖作者 + 正文摘要 + 跳转/复制链接
- *   - 如果它本身就是原帖 → 什么都不做
+ * 在 x.com 里找推文/通知对应的 status id，向 background 请求"这条推文的祖先链"：
+ *   - 推文时间线（article[data-testid="tweet"]）：
+ *       如果它是回复 → 在操作栏上方插入一枚 chip：原帖作者 + 正文摘要 + 跳转/复制链接
+ *       如果它本身就是原帖 → 什么都不做
+ *   - 通知页（article[data-testid="notification"]，行内无嵌套推文卡片）：
+ *       通知正文里引用的那条推文如果是回复 → 直接在通知下方展开「原帖卡片」
+ *       （显示名 + @作者 + 原帖正文全文），不用点进通知详情就能看到上下文
  *
  * 设计要点：
- *   - X 是 SPA + 虚拟列表，<article> 会被复用：用 dataset.zrFor 记录当前绑定的推文 id，变了就整个重置
- *   - 只解析进入视口附近（±400px）的推文，避免刷屏式请求
+ *   - X 是 SPA + 虚拟列表，<article> 会被复用：用 dataset.zrFor / dataset.zrKind 记录当前绑定，
+ *     id 或类型变了就整个重置
+ *   - 只解析进入视口附近（±400px）的条目，避免刷屏式请求
  *   - 所有文案都用 textContent 写入，绝不把推文内容拼进 innerHTML
  */
 (() => {
@@ -15,6 +20,8 @@
 
   const DEFAULT_SETTINGS = { enabled: true, target: 'root' };
   const VIEWPORT_MARGIN = 400;
+  const TWEET_SEL = 'article[data-testid="tweet"]';
+  const NOTIFICATION_SEL = 'article[data-testid="notification"]';
 
   let settings = { ...DEFAULT_SETTINGS };
   /** article 元素 -> background 返回的 { ok, complete, self, ancestors } */
@@ -48,7 +55,7 @@
   }
 
   function applySettingsChange() {
-    const articles = document.querySelectorAll('article[data-testid="tweet"]');
+    const articles = document.querySelectorAll(`${TWEET_SEL}, ${NOTIFICATION_SEL}`);
     if (!settings.enabled) {
       for (const a of articles) removeChip(a);
       return;
@@ -56,14 +63,15 @@
     for (const a of articles) {
       const id = a.dataset.zrFor;
       if (!id) continue;
+      if (a.matches(NOTIFICATION_SEL) && a.querySelector(TWEET_SEL)) continue;
       const chain = chains.get(a);
       if (chain) {
         if (chain.ancestors && chain.ancestors.length) {
           a.dataset.zrState = 'done';
-          renderChip(a, chain);
+          renderFor(a, chain, a.dataset.zrKind || kindOf(a));
         }
       } else if ((a.dataset.zrState || '') === '' && isNearViewport(a)) {
-        resolveArticle(a, id);
+        resolveArticle(a, id, a.dataset.zrKind || kindOf(a));
       }
     }
   }
@@ -92,6 +100,23 @@
   /* DOM 解析                                                            */
   /* ------------------------------------------------------------------ */
 
+  function kindOf(el) {
+    return el.matches(NOTIFICATION_SEL) ? 'notification' : 'tweet';
+  }
+
+  /** 从 /{handle}/status/{id} 链接解析出 status id；支持绝对 / 相对地址 */
+  function parseStatusHref(href) {
+    if (!href) return null;
+    let path;
+    try {
+      path = new URL(href, location.href).pathname;
+    } catch (err) {
+      return null;
+    }
+    const m = path.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
+    return m ? { id: m[2], handle: m[1] } : null;
+  }
+
   /**
    * 取出一条推文自己的 status id。
    * 只认「带 <time> 的永久链接锚点」，且不属于嵌套 article；
@@ -104,11 +129,27 @@
     for (const a of anchors) {
       if (a.closest('article') !== article) continue;
       if (!a.querySelector('time')) continue;
-      const href = a.getAttribute('href') || '';
-      const m = href.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)/);
-      if (m) found = { id: m[2], handle: m[1] };
+      const info = parseStatusHref(a.getAttribute('href'));
+      if (info) found = info;
     }
     return found;
+  }
+
+  /**
+   * 取出一条通知对应的 status id。
+   * 通知行没有 <time> 永久链接，正文/标题里的 /status/ 链接就是被通知的那条推文；
+   * 只认本通知行自己的链接（不含嵌套推文卡片里的），优先带 <time> 的，否则取第一个。
+   */
+  function extractNotificationStatus(article) {
+    let first = null;
+    for (const a of article.querySelectorAll('a[href*="/status/"]')) {
+      if (a.closest('article') !== article) continue;
+      const info = parseStatusHref(a.getAttribute('href'));
+      if (!info) continue;
+      if (a.querySelector('time')) return info;
+      if (!first) first = info;
+    }
+    return first;
   }
 
   function isNearViewport(el) {
@@ -117,9 +158,11 @@
     return rect.bottom > -VIEWPORT_MARGIN && rect.top < h + VIEWPORT_MARGIN;
   }
 
+  /** 只删除属于该 article 自己的标签/卡片，不动里面嵌套推文自己的标签 */
   function removeChip(article) {
-    const chip = article.querySelector('.zr-chip');
-    if (chip) chip.remove();
+    for (const chip of article.querySelectorAll('.zr-chip')) {
+      if (chip.closest('article') === article) chip.remove();
+    }
   }
 
   /** 把操作栏（div[role="group"]，含 reply 按钮）作为锚点，chip 插在它上方 */
@@ -155,23 +198,34 @@
     return tip;
   }
 
-  function renderChip(article, chain) {
-    if (!settings.enabled) return;
+  /** 根据设置（根帖 / 直接父帖）选出这条回复链要指向的目标节点与链接 */
+  function pickTarget(chain) {
     const { ancestors } = chain;
-    if (!ancestors || !ancestors.length) {
-      removeChip(article);
-      return;
-    }
+    if (!ancestors || !ancestors.length) return null;
     const root = ancestors[ancestors.length - 1];
     const parent = ancestors[0];
     const rootMode = settings.target !== 'parent';
     const target = rootMode ? root : parent;
-    if (!target) {
-      removeChip(article);
-      return;
-    }
+    if (!target) return null;
+    return {
+      target,
+      rootMode,
+      url: `https://x.com/${target.author || 'i'}/status/${target.id}`,
+    };
+  }
 
-    const url = `https://x.com/${target.author || 'i'}/status/${target.id}`;
+  function renderFor(article, chain, kind) {
+    if (kind === 'notification') renderCard(article, chain);
+    else renderChip(article, chain);
+  }
+
+  /** 时间线里的紧凑标签：操作栏上方一行「↩ 原帖 @作者 摘要 ↗ 复制」 */
+  function renderChip(article, chain) {
+    if (!settings.enabled) return;
+    removeChip(article);
+    const picked = pickTarget(chain);
+    if (!picked) return;
+    const { target, rootMode, url } = picked;
     const snippet = makeSnippet(target.text, 60);
 
     const chip = document.createElement('div');
@@ -217,6 +271,78 @@
     chip.appendChild(main);
     chip.appendChild(createCopyButton(url, rootMode ? '复制原帖链接' : '复制链接'));
     insertChip(article, chip);
+  }
+
+  /**
+   * 通知行里的「原帖卡片」：直接把原帖作者与正文展示在通知下方，
+   * 不用点进通知详情就能知道这条回复/点赞对应的原帖。
+   */
+  function renderCard(article, chain) {
+    if (!settings.enabled) return;
+    removeChip(article);
+    const picked = pickTarget(chain);
+    if (!picked) return;
+    const { target, rootMode, url } = picked;
+
+    const card = document.createElement('div');
+    card.className = 'zr-chip zr-card';
+    card.dataset.zrFor = target.id;
+
+    const head = document.createElement('div');
+    head.className = 'zr-card-head';
+
+    const link = document.createElement('a');
+    link.className = 'zr-card-link';
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.title = buildTooltip(chain);
+
+    const icon = document.createElement('span');
+    icon.className = 'zr-chip-icon';
+    icon.textContent = '↩';
+    icon.setAttribute('aria-hidden', 'true');
+    link.appendChild(icon);
+
+    const label = document.createElement('span');
+    label.className = 'zr-chip-label';
+    label.textContent = rootMode ? '原帖' : '回复给';
+    link.appendChild(label);
+
+    if (target.name) {
+      const name = document.createElement('span');
+      name.className = 'zr-card-name';
+      name.textContent = target.name;
+      link.appendChild(name);
+    }
+
+    const author = document.createElement('span');
+    author.className = 'zr-chip-author';
+    author.textContent = '@' + (target.author || 'unknown');
+    link.appendChild(author);
+
+    const arrow = document.createElement('span');
+    arrow.className = 'zr-chip-arrow';
+    arrow.textContent = '↗';
+    arrow.setAttribute('aria-hidden', 'true');
+    link.appendChild(arrow);
+
+    head.appendChild(link);
+    head.appendChild(createCopyButton(url, rootMode ? '复制原帖链接' : '复制链接'));
+    card.appendChild(head);
+
+    const body = String(target.text || '').trim();
+    if (body) {
+      const text = document.createElement('a');
+      text.className = 'zr-card-text';
+      text.href = url;
+      text.target = '_blank';
+      text.rel = 'noopener noreferrer';
+      text.textContent = body;
+      card.appendChild(text);
+    }
+
+    article.appendChild(card);
   }
 
   function createCopyButton(url, title) {
@@ -278,7 +404,7 @@
       ev.stopPropagation();
       chip.remove();
       article.dataset.zrState = '';
-      resolveArticle(article, id);
+      resolveArticle(article, id, 'tweet');
     });
     chip.appendChild(btn);
     insertChip(article, chip);
@@ -288,7 +414,7 @@
   /* 解析流程                                                            */
   /* ------------------------------------------------------------------ */
 
-  async function resolveArticle(article, id) {
+  async function resolveArticle(article, id, kind) {
     if (article.dataset.zrFor !== id) return;
     const state = article.dataset.zrState || '';
     if (state === 'loading' || state === 'done' || state === 'root') return;
@@ -299,7 +425,8 @@
 
     if (!res || !res.ok) {
       article.dataset.zrState = 'error';
-      renderError(article, id, res && res.error);
+      // 通知行是"顺带给上下文"的辅助展示，解析失败时静默即可，不打扰阅读
+      if (kind !== 'notification') renderError(article, id, res && res.error);
       return;
     }
     if (!res.ancestors || res.ancestors.length === 0) {
@@ -309,30 +436,60 @@
     }
     chains.set(article, res);
     article.dataset.zrState = 'done';
-    renderChip(article, res);
+    renderFor(article, res, kind);
   }
 
   /* ------------------------------------------------------------------ */
   /* 扫描调度                                                            */
   /* ------------------------------------------------------------------ */
 
-  function resetArticle(article, id) {
+  function clearArticle(article) {
+    removeChip(article);
+    chains.delete(article);
+    delete article.dataset.zrFor;
+    delete article.dataset.zrKind;
+    delete article.dataset.zrState;
+  }
+
+  function resetArticle(article, id, kind) {
     removeChip(article);
     chains.delete(article);
     article.dataset.zrFor = id;
+    article.dataset.zrKind = kind;
     article.dataset.zrState = '';
   }
 
   function scan() {
     if (!document.body || document.hidden) return;
-    const articles = document.querySelectorAll('article[data-testid="tweet"]');
-    for (const article of articles) {
+
+    const tweets = document.querySelectorAll(TWEET_SEL);
+    for (const article of tweets) {
       const info = extractStatus(article);
       if (!info) continue;
-      if (article.dataset.zrFor !== info.id) resetArticle(article, info.id);
+      if (article.dataset.zrFor !== info.id || article.dataset.zrKind !== 'tweet') {
+        resetArticle(article, info.id, 'tweet');
+      }
       if (!settings.enabled) continue;
       const state = article.dataset.zrState || '';
-      if (state === '' && isNearViewport(article)) resolveArticle(article, info.id);
+      if (state === '' && isNearViewport(article)) resolveArticle(article, info.id, 'tweet');
+    }
+
+    /* 通知页：行内没有嵌套推文卡片时，通知引用的推文就是它自己的主内容 */
+    const notifications = document.querySelectorAll(NOTIFICATION_SEL);
+    for (const article of notifications) {
+      if (article.querySelector(TWEET_SEL)) {
+        // 带推文卡片（例如「转发了你的帖子」）的通知交给上面的推文逻辑
+        if (article.dataset.zrKind === 'notification') clearArticle(article);
+        continue;
+      }
+      const info = extractNotificationStatus(article);
+      if (!info) continue;
+      if (article.dataset.zrFor !== info.id || article.dataset.zrKind !== 'notification') {
+        resetArticle(article, info.id, 'notification');
+      }
+      if (!settings.enabled) continue;
+      const state = article.dataset.zrState || '';
+      if (state === '' && isNearViewport(article)) resolveArticle(article, info.id, 'notification');
     }
   }
 

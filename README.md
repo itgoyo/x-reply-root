@@ -1,9 +1,9 @@
 # X 原帖溯源 · x-reply-root
 
-> 在 X（Twitter）刷到别人的回复时，直接在回复下方标出它所属的**原帖**：原帖作者 + 正文摘要 + 一键跳转 / 复制链接。再也不用对着评论区里一句没头没尾的回复猜上下文。
+> 在 X（Twitter）刷到别人的回复时，直接在回复下方标出它所属的**原帖**：原帖作者 + 正文摘要 + 一键跳转 / 复制链接；通知页里「喜欢了你的回复」也能直接展开原帖正文，不用点进去看。再也不用对着评论区里一句没头没尾的回复猜上下文。
 
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=flat-square)](https://developer.chrome.com/docs/extensions/develop/migrate)
-[![Version](https://img.shields.io/badge/version-1.0.0-1d9bf0?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.1.0-1d9bf0?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![No build](https://img.shields.io/badge/build-none%20needed-brightgreen?style=flat-square)](#)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-blueviolet?style=flat-square)](#贡献)
@@ -16,7 +16,8 @@
 
 - 某条回复只有一句 `@xxx 是时候打开黄果了`，点进去也不知道在回谁；
 - 评论区里大家都在接梗，但原帖早就被刷走了；
-- 想在群聊里转发「原帖」，却只能截一张不完整的图。
+- 想在群聊里转发「原帖」，却只能截一张不完整的图；
+- 通知页只告诉你「雾枝 和另外 62 人喜欢了你的回复 · 是时候打开黄果了」，不点进去根本想不起这条回复的是谁。
 
 装上这个插件后，**每条带回复关系的推文**会在操作栏（回复 / 转发 / 点赞那一排）上方多出一枚小标签：
 
@@ -27,15 +28,21 @@
 - 鼠标悬停标签 → 显示完整回复链（`@我 → @中间人 → 根帖 @原作者`）
 - 原帖（根帖）本身不显示任何标签，不打扰阅读
 
+而在 **通知页**（`x.com/notifications`），「喜欢了你的回复」「回复了你」这类通知下方会直接展开**原帖卡片**：显示名 + `@作者` + 原帖正文，点卡片任意处即可跳到原帖，同样支持复制：
+
+> ↩ **原帖** 鲨鱼哥 `@hezihao2027` ↗ ｜ 复制
+> 打开𝕏：中国要完蛋了 打开抖音：美国要完蛋了 打开余额：原来是我他妈要完蛋了
+
 ![效果演示](docs/demo.png)
 
-> 上图由端到端测试夹具 `tests/fixture.html` 渲染（DOM 结构与真实 x.com 一致，数据是真实存在的公开推文），仅用于展示标签样式与插入位置。
+> 上图由端到端测试夹具 `tests/fixture.html` 渲染（上半部分是时间线回复标签，下半部分是通知页原帖卡片；DOM 结构按真实 x.com 编写，数据是真实存在的公开推文），仅用于展示样式与插入位置。
 
 ---
 
 ## 功能特性
 
 - **逐级回溯到根帖**：沿 `回复 → 父帖 → 父帖的父帖 …` 一路向上，最多 8 层，直接告诉你「这条回复最终属于哪个原帖」。
+- **通知页直接展示原帖**：`x.com/notifications` 里行内没有内嵌推文卡片的通知（例如「喜欢了你的回复」），下方直接展开原帖卡片，不点进详情就能看到原帖作者与正文；本来就是根帖的通知不显示卡片，解析失败时静默不打扰。
 - **两种视角可切**：弹窗里可选「根帖」或「直接父帖」，标签文字与跳转目标随之变化。
 - **一键复制链接**：不用点开原帖就能把链接甩进群里。
 - **不打扰**：根帖、普通推文不显示任何 UI；解析失败才出现一条弱提示，点击可重试。
@@ -85,6 +92,19 @@
 | `复制` | 复制原帖链接，成功后变成绿色「已复制」 |
 | 悬停提示 | 完整回复链，例如 `回复链：@itgoyo → 根帖 @hezihao2027`；中间有帖取不到时会注明 |
 
+### 通知页（`x.com/notifications`）
+
+打开通知页后，对于**行内没有内嵌推文卡片**的通知（例如「喜欢了你的回复」「回复了你」），插件会从通知里的 `/status/` 链接取出被通知的推文，向上回溯后直接把原帖展开成一张卡片，插在该条通知下方：
+
+| 情况 | 表现 |
+|---|---|
+| 通知引用的推文是回复 | 在通知下方展开原帖卡片（标签、显示名、`@handle`、正文全文最多 5 行、跳转、复制） |
+| 通知引用的推文本身就是根帖 | 不显示卡片（通知里已经有这条内容） |
+| 通知自带推文卡片（如「转发了你的帖子」） | 按时间线推文逻辑处理，不会重复出现卡片 |
+| 解析失败 / 被通知的推文不可见 | 静默，不显示错误提示（通知页只是补充上下文） |
+
+弹窗里的「标签指向」和总开关对通知卡片同样生效：选「直接父帖」时卡片标签显示「回复给」，指向它直接回复的那一条。
+
 ---
 
 ## 工作原理
@@ -92,10 +112,13 @@
 ```
 ┌─────────────────────────── x.com 页面 ───────────────────────────┐
 │ content.js                                                      │
-│  1. MutationObserver + 滚动/定时兜底，扫描 article[data-testid="tweet"]   │
-│  2. 从「带 <time> 的 /user/status/ID 永久链接」提取本条推文的 status id   │
-│  3. 只对进入视口 ±400px 的推文 → chrome.runtime.sendMessage 请求解析    │
-│  4. 拿到祖先链后在操作栏（div[role="group"]）上方插入 .zr-chip 标签      │
+│  1. MutationObserver + 滚动/定时兜底，扫描                            │
+│     article[data-testid="tweet"] 与 article[data-testid="notification"] │
+│  2. 推文：从「带 <time> 的 /user/status/ID 永久链接」提取 status id     │
+│     通知：取通知行内、不属于嵌套推文卡片的 /status/ 链接                │
+│  3. 只对进入视口 ±400px 的条目 → chrome.runtime.sendMessage 请求解析    │
+│  4. 推文：在操作栏（div[role="group"]）上方插入 .zr-chip 标签           │
+│     通知：在通知行末尾追加 .zr-card 原帖卡片                            │
 └──────────────────────────────┬──────────────────────────────────┘
                                │ { type: "ZR_RESOLVE", id }
 ┌──────────────────────────────▼──────────────────────────────────┐
@@ -112,7 +135,7 @@
 几个实现细节：
 
 - **根帖判定**：`ancestors` 为空数组 → 这条推文本身就是根帖 → 不显示标签。
-- **状态机**：每个 `<article>` 上记 `data-zr-for`（绑定的推文 id）与 `data-zr-state`（`''` / `loading` / `done` / `root` / `error`）。X 的虚拟列表会复用 `<article>`，一旦发现 id 变了就整体重置。
+- **状态机**：每个 `<article>` 上记 `data-zr-for`（绑定的推文 id）、`data-zr-kind`（`tweet` / `notification`）与 `data-zr-state`（`''` / `loading` / `done` / `root` / `error`）。X 的虚拟列表会复用 `<article>`，一旦发现 id 或类型变了就整体重置；带嵌套推文卡片的通知行由里面的推文接管，不重复处理。
 - **注入安全**：所有推文内容都用 `textContent` 写入 DOM，不拼 `innerHTML`，不存在 XSS 面。
 - **插入位置**：`chip` 插在 `div[role="group"]`（操作栏）的父节点里、紧挨操作栏前面；找不到时退回 `article.appendChild`。
 - **错误处理**：推文 404 → `推文不可见（可能已删除或受保护）`；网络失败 → `未能获取原帖 · 点击重试`；都只显示一条灰色的弱提示。
@@ -144,8 +167,8 @@
 - **依赖第三方解析接口**：fxtwitter / vxtwitter 都是公益性质的社区服务，偶发限流或超时会显示「未能获取原帖 · 点击重试」；12 小时缓存能缓解大部分重复请求。
 - **有些回复查不到原帖**：原帖被删除、作者设为受保护、账号被封、超长回复链超过 8 层，都会退化为「可见部分」或提示不可见。
 - **X 改版风险**：插件依赖 X 的 DOM 约定（`article[data-testid="tweet"]`、`[data-testid="reply"]`、`div[role="group"]`、永久链接里的 `<time>`）。X 前端大改时可能失效，欢迎提 Issue 贴页面结构。
-- **只标注时间线里的推文**：引用推文内嵌的卡片、私信、部分通知页里的内容不解析。
-- **不提供「谁回复了我」的聚合**：这是浏览器端标注工具，不读取通知、不跟踪账号，只负责把眼前这条回复的原帖找出来。
+- **通知页只处理部分通知**：只处理行内没有内嵌推文卡片、且能找到 `/status/` 链接的通知（「喜欢了你的回复」「回复了你」等）；带推文卡片的通知走推文标签逻辑；私信不解析。如果 X 改版让通知里不再输出推文链接，通知页可能先于时间线失效。
+- **不提供「谁回复了我」的聚合**：这是浏览器端标注工具，只在你打开的页面/通知页里补充原帖上下文，不跟踪账号、不聚合通知、不主动推送。
 - **仅 Chromium**：Firefox / Safari 未适配（Firefox 的 MV3 与 `storage.sync` 行为不同，欢迎 PR）。
 
 ---
@@ -169,7 +192,7 @@ x-reply-root/
 │   └── icon16/32/48/128.png
 ├── tests/
 │   ├── background.test.mjs  # 13 个单元测试（Node 内置 test runner，零依赖）
-│   ├── fixture.html         # 模拟 x.com DOM 的测试页面
+│   ├── fixture.html         # 模拟 x.com DOM 的测试页面（时间线 + 通知页）
 │   └── e2e.mjs              # 端到端：真实 Chrome + 真实扩展 + 真实接口
 ├── docs/
 │   ├── demo.png             # 效果截图（由 e2e 生成）
@@ -190,7 +213,7 @@ node --test tests/background.test.mjs
 
 ### 端到端测试
 
-会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 15 项断言（标签出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定等）。测试会真实请求 fxtwitter 接口。
+会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 28 项断言（15 项时间线标签：出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定；13 项通知页：原帖卡片展开、正文全文、链接、内嵌推文卡片通知不重复注入等）。测试会真实请求 fxtwitter 接口。
 
 > **注意**：Chrome 137 起，官方正式版已禁用 `--load-extension` 命令行参数，请用 **Chrome for Testing** 或 Chromium 运行端到端测试：
 
@@ -216,7 +239,7 @@ node tests/e2e.mjs --shot docs/demo.png
 
 ## Roadmap
 
-- [ ] 通知页（Notifications）里的回复也标注原帖
+- [x] 通知页（Notifications）里的回复/点赞直接展开原帖卡片
 - [ ] 接口失败时尝试从 X 页面内嵌数据 / GraphQL 兜底
 - [ ] 英文界面（i18n）
 - [ ] 历史回复链的折叠展示（点击标签展开整条链）

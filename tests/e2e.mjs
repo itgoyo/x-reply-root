@@ -149,7 +149,7 @@ async function waitForPageTarget(port, urlPrefix, timeoutMs = 25000) {
   throw new Error('等待 DevTools 页面 target 超时');
 }
 
-/** 在页面里采集所有 chip 与 article 的状态，返回 JSON 字符串 */
+/** 在页面里采集所有 chip / article / notification 的状态，返回 JSON 字符串 */
 const SNAPSHOT_EXPR = `JSON.stringify((() => {
   const ownStatus = (art) => {
     let found = null;
@@ -163,8 +163,10 @@ const SNAPSHOT_EXPR = `JSON.stringify((() => {
   };
   const chips = [...document.querySelectorAll('.zr-chip')].map((chip) => {
     const art = chip.closest('article');
-    const a = chip.querySelector('a.zr-chip-main');
-    const group = art ? art.querySelector('div[role="group"]') : null;
+    const isCard = chip.classList.contains('zr-card');
+    const a = chip.querySelector(isCard ? 'a.zr-card-link' : 'a.zr-chip-main');
+    const textLink = chip.querySelector('a.zr-card-text');
+    const group = art && !isCard ? art.querySelector('div[role="group"]') : null;
     let beforeGroup = false;
     let sameParent = false;
     if (group && chip.parentElement === group.parentElement) {
@@ -174,12 +176,18 @@ const SNAPSHOT_EXPR = `JSON.stringify((() => {
     const rect = chip.getBoundingClientRect();
     return {
       cls: chip.className,
+      isCard,
+      articleTestId: art ? art.getAttribute('data-testid') || '' : '',
       forId: chip.dataset.zrFor || '',
       articleStatus: art ? ownStatus(art) : null,
       href: a ? a.href : '',
       label: (chip.querySelector('.zr-chip-label') || {}).textContent || '',
+      name: (chip.querySelector('.zr-card-name') || {}).textContent || '',
       author: (chip.querySelector('.zr-chip-author') || {}).textContent || '',
-      text: (chip.querySelector('.zr-chip-text') || {}).textContent || '',
+      text: isCard
+        ? (textLink ? textLink.textContent : '')
+        : ((chip.querySelector('.zr-chip-text') || {}).textContent || ''),
+      textHref: textLink ? textLink.href : '',
       hasCopy: !!chip.querySelector('.zr-chip-copy'),
       title: a ? a.title : '',
       placedBeforeActionBar: beforeGroup && sameParent,
@@ -188,10 +196,28 @@ const SNAPSHOT_EXPR = `JSON.stringify((() => {
   });
   const articles = [...document.querySelectorAll('article[data-testid="tweet"]')].map((art) => ({
     status: ownStatus(art),
-    hasChip: !!art.querySelector('.zr-chip'),
+    hasChip: [...art.querySelectorAll('.zr-chip')].some((c) => c.closest('article') === art),
     zrState: art.dataset.zrState || '',
   }));
-  return { chips, articles };
+  const notifications = [...document.querySelectorAll('article[data-testid="notification"]')].map((art) => {
+    let linkStatus = null;
+    art.querySelectorAll('a[href*="/status/"]').forEach((a) => {
+      if (a.closest('article') !== art) return;
+      const m = (a.getAttribute('href') || '').match(/^\\/([A-Za-z0-9_]+)\\/status\\/(\\d+)/);
+      if (m && !linkStatus) linkStatus = m[1] + '/' + m[2];
+    });
+    const ownChips = [...art.querySelectorAll('.zr-chip')].filter((c) => c.closest('article') === art);
+    return {
+      hasNestedTweet: !!art.querySelector('article[data-testid="tweet"]'),
+      linkStatus,
+      zrKind: art.dataset.zrKind || '',
+      zrFor: art.dataset.zrFor || '',
+      zrState: art.dataset.zrState || '',
+      chipCount: ownChips.length,
+      cardFor: ownChips[0] ? ownChips[0].dataset.zrFor || '' : '',
+    };
+  });
+  return { chips, articles, notifications };
 })())`;
 
 async function main() {
@@ -279,19 +305,25 @@ async function main() {
     const check = (name, cond) => checks.push({ name, ok: !!cond });
     const chips = snapshot.chips || [];
     const articles = snapshot.articles || [];
-    const chip = chips[0] || {};
+    const notifications = snapshot.notifications || [];
+    const tweetChips = chips.filter((c) => !c.isCard && c.articleTestId === 'tweet');
+    const cards = chips.filter((c) => c.isCard);
+    const chip = tweetChips[0] || {};
+    const card = cards[0] || {};
     const rootArticle = articles[0] || {};
     const replyArticle = articles[1] || {};
     const plainArticle = articles[2] || {};
+    const nestedTweet = articles[3] || {};
 
     check(
-      '夹具页共 3 篇推文，status id 分别识别为 根帖 / 回复 / 根帖副本',
-      articles.length === 3 &&
+      '夹具页共 4 篇推文（3 篇时间线 + 1 篇通知内嵌卡片），status id 识别正确',
+      articles.length === 4 &&
         rootArticle.status === 'hezihao2027/' + ROOT_ID &&
         replyArticle.status === 'itgoyo/' + REPLY_ID &&
-        plainArticle.status === 'hezihao2027/' + ROOT_ID
+        plainArticle.status === 'hezihao2027/' + ROOT_ID &&
+        nestedTweet.status === 'hezihao2027/' + ROOT_ID
     );
-    check('全页只有 1 枚 chip（只出现在回复推文上）', chips.length === 1);
+    check('时间线只有 1 枚 chip（只出现在回复推文上）', tweetChips.length === 1);
     check('chip 是正常状态而非错误提示且可见', chip.cls === 'zr-chip' && chip.visible === true);
     check('chip 挂在回复推文（' + REPLY_ID + '）下面', chip.articleStatus === 'itgoyo/' + REPLY_ID);
     check('chip 绑定到正确的原帖 ID', chip.forId === ROOT_ID);
@@ -305,6 +337,36 @@ async function main() {
     check('原帖本身不显示 chip（zrState=root）', rootArticle.hasChip === false && rootArticle.zrState === 'root');
     check('同一根帖的再次出现也不显示 chip（zrState=root）', plainArticle.hasChip === false && plainArticle.zrState === 'root');
     check('回复推文解析状态为 done', replyArticle.hasChip === true && replyArticle.zrState === 'done');
+
+    /* 通知页：直接在通知行内展示原帖 */
+    const n1 = notifications[0] || {};
+    const n2 = notifications[1] || {};
+    const n3 = notifications[2] || {};
+    check(
+      '夹具页共 3 条通知，通知里的 status 链接提取正确',
+      notifications.length === 3 &&
+        n1.linkStatus === 'itgoyo/' + REPLY_ID &&
+        n2.linkStatus === 'hezihao2027/' + ROOT_ID &&
+        n3.linkStatus === null
+    );
+    check('通知 1（喜欢了你的回复）按 notification 处理并解析完成', n1.zrKind === 'notification' && n1.zrFor === REPLY_ID && n1.zrState === 'done');
+    check('通知 1 直接在行内展开 1 张原帖卡片', n1.chipCount === 1 && n1.cardFor === ROOT_ID && cards.length === 1);
+    check('原帖卡片是 zr-card 且可见', card.isCard === true && card.visible === true && /\bzr-card\b/.test(card.cls));
+    check('原帖卡片指向根帖链接', card.href === `https://x.com/${ROOT_AUTHOR}/status/${ROOT_ID}`);
+    check('原帖卡片展示原帖显示名与 @handle', card.name === '鲨鱼哥' && card.author === '@' + ROOT_AUTHOR);
+    check(
+      '原帖卡片直接展示原帖正文（不是 60 字截断摘要）',
+      card.text.includes('打开𝕏：中国要完蛋了') &&
+        card.text.includes('打开抖音：美国要完蛋了') &&
+        card.text.includes('打开余额') &&
+        !card.text.endsWith('…')
+    );
+    check('原帖卡片正文可点击跳原帖', card.textHref === `https://x.com/${ROOT_AUTHOR}/status/${ROOT_ID}`);
+    check('原帖卡片标签为「原帖」且带复制按钮', card.label === '原帖' && card.hasCopy === true);
+    check('原帖卡片 tooltip 含完整回复链', typeof card.title === 'string' && card.title.includes('@itgoyo') && card.title.includes('@' + ROOT_AUTHOR));
+    check('通知 2（喜欢了根帖）不显示原帖卡片（zrState=root）', n2.chipCount === 0 && n2.zrState === 'root' && n2.zrKind === 'notification');
+    check('通知 3（内嵌推文卡片）不重复注入原帖卡片', n3.hasNestedTweet === true && n3.chipCount === 0);
+    check('嵌套在通知里的推文按推文逻辑处理（根帖，无 chip）', nestedTweet.hasChip === false && nestedTweet.zrState === 'root');
 
     console.log('\n端到端断言：');
     for (const c of checks) console.log(`  ${c.ok ? '✓' : '✗'} ${c.name}${c.ok ? '' : '  ← FAILED'}`);

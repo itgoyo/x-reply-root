@@ -1,8 +1,8 @@
 {
   "name": "x-reply-root",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Chrome 扩展：在 X（Twitter）的回复旁标出它所属的原帖（根帖），支持一键跳转与复制链接。",
+  "description": "Chrome 扩展：在 X（Twitter）的回复旁标出它所属的原帖（根帖），并在通知页直接展开原帖内容，支持一键跳转与复制链接。",
   "license": "MIT",
   "author": "itgoyo",
   "scripts": {
