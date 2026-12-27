@@ -5,6 +5,8 @@
  *   - 推文时间线（article[data-testid="tweet"]）：
  *       如果它是回复 → 在操作栏上方插入一枚 chip：原帖作者 + 正文摘要 + 跳转/复制链接
  *       如果它本身就是原帖 → 什么都不做
+ *       如果在推文详情页（/status/ID，评论区）里目标原帖/祖先已经显示在页面上 → 什么都不做，
+ *       避免和页面上方的主帖重复、显得杂乱（见 isRedundantOnDetailPage）
  *   - 通知页（article[data-testid="notification"]，行内无嵌套推文卡片）：
  *       通知对应的那条推文如果是回复 → 直接在通知下方展开「原帖卡片」
  *       （显示名 + @作者 + 原帖正文全文），不用点进通知详情就能看到上下文
@@ -146,6 +148,7 @@
     let found = null;
     for (const a of anchors) {
       if (a.closest('article') !== article) continue;
+      if (a.closest('.zr-chip')) continue; // 插件自己插入的标签/卡片里的链接
       if (!a.querySelector('time')) continue;
       const info = parseStatusHref(a.getAttribute('href'));
       if (info) found = info;
@@ -162,6 +165,7 @@
     let first = null;
     for (const a of article.querySelectorAll('a[href*="/status/"]')) {
       if (a.closest('article') !== article) continue;
+      if (a.closest('.zr-chip')) continue; // 插件自己插入的标签/卡片里的链接
       const info = parseStatusHref(a.getAttribute('href'));
       if (!info) continue;
       if (a.querySelector('time')) return info;
@@ -289,7 +293,37 @@
     };
   }
 
+  /** 当前是否在推文详情页（/user/status/ID），返回该页主推文的 id，否则 null */
+  function currentStatusId() {
+    const m = location.pathname.match(/\/status\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
+  /**
+   * 详情页（帖子/评论区）里，如果 tag 指向的原帖或祖先已经显示在当前页面上——
+   * 比如顶部的主帖就是根帖，或者回复链的上一级就在上方——再插一枚「原帖」标签/卡片
+   * 只会和页面内容重复、显得杂乱，直接不显示。
+   * 时间线（首页/列表）没有 /status/ 路径，保持原来的标注行为。
+   */
+  function isRedundantOnDetailPage(article, targetId) {
+    const focusId = currentStatusId();
+    if (!focusId) return false;
+    if (focusId === targetId) return true;
+    for (const other of document.querySelectorAll(TWEET_SEL)) {
+      if (other === article || article.contains(other)) continue;
+      const info = extractStatus(other);
+      if (info && info.id === targetId) return true;
+    }
+    return false;
+  }
+
   function renderFor(article, chain, kind) {
+    const picked = pickTarget(chain);
+    if (!picked) return;
+    if (kind === 'tweet' && isRedundantOnDetailPage(article, picked.target.id)) {
+      removeChip(article);
+      return;
+    }
     if (kind === 'notification') renderCard(article, chain);
     else renderChip(article, chain);
   }
@@ -526,6 +560,28 @@
     delete article.dataset.zrState;
   }
 
+  /** 这条 article 自己（不含嵌套推文）是否已经挂着标签/卡片 */
+  function hasOwnChip(article) {
+    for (const chip of article.querySelectorAll('.zr-chip')) {
+      if (chip.closest('article') === article) return true;
+    }
+    return false;
+  }
+
+  /**
+   * 已解析过的推文，随路由变化（比如从时间线 SPA 跳到推文详情页/返回）同步显隐：
+   * 目标原帖已经显示在页面上就收起标签，回到时间线再补回来。
+   */
+  function syncChipVisibility(article, chain, kind) {
+    const picked = pickTarget(chain);
+    if (!picked) return;
+    if (kind === 'tweet' && isRedundantOnDetailPage(article, picked.target.id)) {
+      removeChip(article);
+    } else if (!hasOwnChip(article)) {
+      renderFor(article, chain, kind);
+    }
+  }
+
   function resetArticle(article, id, kind) {
     removeChip(article);
     chains.delete(article);
@@ -547,6 +603,10 @@
       if (!settings.enabled) continue;
       const state = article.dataset.zrState || '';
       if (state === '' && isNearViewport(article)) resolveArticle(article, info.id, 'tweet');
+      else if (state === 'done') {
+        const chain = chains.get(article);
+        if (chain) syncChipVisibility(article, chain, 'tweet');
+      }
     }
 
     /* 通知页：行内没有嵌套推文卡片时，通知引用的推文就是它自己的主内容 */

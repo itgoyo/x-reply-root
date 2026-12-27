@@ -369,6 +369,47 @@ async function main() {
     check('通知 4（关注通知，无 fiber 推文）不显示卡片也不报错', n4.chipCount === 0 && n4.zrFor === '' && n4.zrKind === '');
     check('嵌套在通知里的推文按推文逻辑处理（根帖，无 chip）', nestedTweet.hasChip === false && nestedTweet.zrState === 'root');
 
+    /* 4.5) 推文详情页（评论区）：原帖已经显示在页面上方，回复下方不再重复显示「原帖」标签 */
+    const pushPath = (p) => cdp.evaluate(`history.pushState({}, '', ${JSON.stringify(p)}); true`);
+    const pollSnapshot = async (cond, timeoutMs = 8000) => {
+      const end = Date.now() + timeoutMs;
+      let snap = null;
+      while (Date.now() < end) {
+        snap = JSON.parse(await cdp.evaluate(SNAPSHOT_EXPR));
+        if (cond(snap)) return snap;
+        await sleep(250);
+      }
+      return snap;
+    };
+    const tweetChipsOf = (s) => (s.chips || []).filter((c) => !c.isCard && c.articleTestId === 'tweet');
+    const cardsOf = (s) => (s.chips || []).filter((c) => c.isCard);
+
+    await pushPath(`/hezihao2027/status/${ROOT_ID}`);
+    const detailSnap = await pollSnapshot((s) => tweetChipsOf(s).length === 0);
+    const detailReply = (detailSnap.articles || [])[1] || {};
+    check(
+      '详情页（/status/根帖ID）：原帖已在页面上方，回复下方不再重复显示「原帖」标签',
+      tweetChipsOf(detailSnap).length === 0 && detailReply.hasChip === false
+    );
+    check('详情页里通知页原帖卡片不受影响', cardsOf(detailSnap).length === 1);
+
+    // 详情页打开的是「回复」本身（/status/回复ID）：页面上方同样摆着根帖，也不重复标注
+    await pushPath(`/itgoyo/status/${REPLY_ID}`);
+    await sleep(3000);
+    const replyDetailSnap = JSON.parse(await cdp.evaluate(SNAPSHOT_EXPR));
+    check(
+      '详情页打开回复本身时：页面上方已展示根帖，回复下方同样不显示「原帖」标签',
+      tweetChipsOf(replyDetailSnap).length === 0 && cardsOf(replyDetailSnap).length === 1
+    );
+
+    await pushPath('/');
+    const timelineSnap = await pollSnapshot((s) => tweetChipsOf(s).length === 1);
+    const timelineReply = (timelineSnap.articles || [])[1] || {};
+    check(
+      '回到时间线后「原帖」标签恢复显示',
+      tweetChipsOf(timelineSnap).length === 1 && timelineReply.hasChip === true && timelineReply.zrState === 'done'
+    );
+
     console.log('\n端到端断言：');
     for (const c of checks) console.log(`  ${c.ok ? '✓' : '✗'} ${c.name}${c.ok ? '' : '  ← FAILED'}`);
 

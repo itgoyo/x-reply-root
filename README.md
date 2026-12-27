@@ -3,7 +3,7 @@
 > 在 X（Twitter）刷到别人的回复时，直接在回复下方标出它所属的**原帖**：原帖作者 + 正文摘要 + 一键跳转 / 复制链接；通知页里「喜欢了你的回复」也能直接展开原帖正文，不用点进去看。再也不用对着评论区里一句没头没尾的回复猜上下文。
 
 [![Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=flat-square)](https://developer.chrome.com/docs/extensions/develop/migrate)
-[![Version](https://img.shields.io/badge/version-1.2.0-1d9bf0?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-1.3.0-1d9bf0?style=flat-square)](#)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
 [![No build](https://img.shields.io/badge/build-none%20needed-brightgreen?style=flat-square)](#)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-blueviolet?style=flat-square)](#贡献)
@@ -27,6 +27,7 @@
 - 点「复制」→ 复制根帖链接
 - 鼠标悬停标签 → 显示完整回复链（`@我 → @中间人 → 根帖 @原作者`）
 - 原帖（根帖）本身不显示任何标签，不打扰阅读
+- 在推文详情页（帖子/评论区）里，如果原帖或回复链上一级已经显示在页面上方（例如点进原帖看到的评论区回复），下面不再重复贴「原帖」标签，避免和页面内容重复
 
 而在 **通知页**（`x.com/notifications`），「喜欢了你的回复」「回复了你」这类通知下方会直接展开**原帖卡片**：显示名 + `@作者` + 原帖正文，点卡片任意处即可跳到原帖，同样支持复制：
 
@@ -45,7 +46,7 @@
 - **通知页直接展示原帖**：`x.com/notifications` 里行内没有内嵌推文卡片的通知（例如「喜欢了你的回复」），下方直接展开原帖卡片，不点进详情就能看到原帖作者与正文；本来就是根帖的通知不显示卡片，解析失败时静默不打扰。
 - **两种视角可切**：弹窗里可选「根帖」或「直接父帖」，标签文字与跳转目标随之变化。
 - **一键复制链接**：不用点开原帖就能把链接甩进群里。
-- **不打扰**：根帖、普通推文不显示任何 UI；解析失败才出现一条弱提示，点击可重试。
+- **不打扰**：根帖、普通推文不显示任何 UI；推文详情页里原帖已经在页面上方时不重复显示标签；解析失败才出现一条弱提示，点击可重试。
 - **轻量**：纯原生 JS，无构建、无框架、无第三方依赖、无埋点统计。
 - **省请求**：只解析进入视口附近的推文；解析结果本地缓存 12 小时；同一条推文的并发请求自动合并。
 - **零侵入 X**：不调用 X 私有 API、不读取你的登录 Cookie、不修改 X 自己的任何数据。
@@ -100,6 +101,7 @@
 
 | 情况 | 表现 |
 |---|---|
+| 推文详情页（评论区） | 目标原帖/祖先已经显示在页面里（顶部主帖或上方回复）→ 不显示标签；从详情页回到时间线会恢复显示 |
 | 通知引用的推文是回复 | 在通知下方展开原帖卡片（标签、显示名、`@handle`、正文全文最多 5 行、跳转、复制） |
 | 通知引用的推文本身就是根帖 | 不显示卡片（通知里已经有这条内容） |
 | 通知自带推文卡片（如「转发了你的帖子」） | 按时间线推文逻辑处理，不会重复出现卡片 |
@@ -227,7 +229,7 @@ node --test tests/background.test.mjs tests/fiber.test.mjs
 
 ### 端到端测试
 
-会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 30 项断言（15 项时间线标签：出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定；15 项通知页：无 `/status/` 链接时经主世界 fiber.js 解析出推文 id、原帖卡片展开、正文全文、链接、fiber 指向根帖/关注通知不注入卡片、内嵌推文卡片通知不重复注入等）。测试会真实请求 fxtwitter 接口。夹具里的通知行真实还原了无 status 链接 + React fiber 挂 props 的结构，并实际验证了 `world: "MAIN"` 脚本可以读到主世界 DOM 上的 `__reactFiber$`。
+会启动真实 Chrome、加载本扩展、打开 `tests/fixture.html`，并通过 DevTools Protocol 轮询 DOM 做 34 项断言（15 项时间线标签：出现位置、链接、摘要、tooltip、原帖不出现标签、状态机落定；15 项通知页：无 `/status/` 链接时经主世界 fiber.js 解析出推文 id、原帖卡片展开、正文全文、链接、fiber 指向根帖/关注通知不注入卡片、内嵌推文卡片通知不重复注入等；4 项详情页：`/status/根帖ID` 与 `/status/回复ID` 下页面上方已展示原帖时回复下方不再重复显示标签、通知卡片不受影响、返回时间线后标签恢复）。测试会真实请求 fxtwitter 接口。夹具里的通知行真实还原了无 status 链接 + React fiber 挂 props 的结构，并实际验证了 `world: "MAIN"` 脚本可以读到主世界 DOM 上的 `__reactFiber$`。
 
 > **注意**：Chrome 137 起，官方正式版已禁用 `--load-extension` 命令行参数，请用 **Chrome for Testing** 或 Chromium 运行端到端测试：
 
